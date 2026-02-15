@@ -44,6 +44,3 @@ python load_result.py
 Part of the implementation and experienmental results are based on the paper: [ FuseMoE: Mixture-of-Experts Transformers for Fleximodal Fusion](https://arxiv.org/pdf/2402.03226.pdf). We thank all the authors for their contributions.
 
 ## Citation
-
-
-上传google drive数据
