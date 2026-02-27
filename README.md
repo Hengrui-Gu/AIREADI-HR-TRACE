@@ -1,6 +1,13 @@
 # TRACE
 
-This repository is the code release of the paper: **"TRACE: A Temporal Conditional Estimation for Multimodal Time Series Foundation Models"**.
+
+This repository is from the original TRACE implementation maintained by Yishuo Chen (ICML version):
+
+https://github.com/chips96/Trace
+
+This version reorganizes and packages the codebase for cross-site integration and AI-READI benchmarking.
+
+All credit for the original codebase belongs to Yishuo Chen.
 
 ## Environment
 ```bash
@@ -9,7 +16,7 @@ source activate Trace
 pip install -r requirements.txt
 ```
 
-## Dataset Download
+## Dataset Download --- MIMIC-IV as example
 Please download the MIMIC-IV dataset from the following Google Drive link: [MIMIC-IV](https://drive.google.com/file/d/1da-jMJ6DuYWy-HZloRJVC6DxdO8F457U/view?usp=drive_link)
 
 After downloading, place the dataset under the directory: `dataset`
