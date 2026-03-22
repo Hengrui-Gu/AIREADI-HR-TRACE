@@ -21,6 +21,11 @@ def get_config():
             "ctx_dim": 128,
             "ctx_hidden": 256,
             "num_experts": 3,
+            "num_moe_layers": 1,
+            "ts_summary_dim": 10,
+            "trainable_ecg_encoder": False,
+            "ecg_encoder_hidden": 256,
+            "ecg_encoder_dropout": 0.1,
         },
         "data": {
             "text_dim": 768,

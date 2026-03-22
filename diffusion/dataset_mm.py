@@ -1,6 +1,8 @@
 import os
 import pickle
 import hashlib
+import importlib
+import sys
 import numpy as np
 import torch
 from torch.utils.data import Dataset
@@ -55,6 +57,7 @@ class MultiModalImputationDataset(Dataset):
         eval_mask_ratio=0.2,
         seed=1234,
         mode="train",   # train|val|test
+        feature_dim=None,
     ):
         self.samples = samples
         self.text_dim = int(text_dim)
@@ -63,6 +66,11 @@ class MultiModalImputationDataset(Dataset):
         self.eval_mask_ratio = float(eval_mask_ratio)
         self.mode = mode
         self.rng = np.random.RandomState(seed)
+        if feature_dim is None:
+            if len(samples) <= 0:
+                raise ValueError("samples must be non-empty")
+            feature_dim = int(sanitize_array(samples[0]["irg_ts"], dtype=np.float32).shape[1])
+        self.feature_dim = int(feature_dim)
 
     def __len__(self):
         return len(self.samples)
@@ -102,7 +110,9 @@ class MultiModalImputationDataset(Dataset):
         ts_tt = sanitize_array(s["ts_tt"], dtype=np.float32).reshape(-1)  # (L,)
 
         L = irg_ts.shape[0]
-        assert irg_ts.shape[1] == 30, f"expected 30 features, got {irg_ts.shape}"
+        assert irg_ts.shape[1] == self.feature_dim, (
+            f"expected {self.feature_dim} features, got {irg_ts.shape}"
+        )
         assert irg_ts_mask.shape == irg_ts.shape, "mask shape mismatch"
         assert ts_tt.shape[0] == L, "ts_tt length mismatch"
 
@@ -127,8 +137,21 @@ class MultiModalImputationDataset(Dataset):
         ecg_vec  = np.nan_to_num(ecg_vec,  nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
         cxr_vec  = np.nan_to_num(cxr_vec,  nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
-        gt_mask = self._make_gt_mask(irg_ts_mask)
-        hist_mask = irg_ts_mask.copy()
+        cond_mask_override = s.get("cond_mask", None)
+        if cond_mask_override is not None:
+            cond_mask = sanitize_array(cond_mask_override, dtype=np.float32)
+            if cond_mask.shape != irg_ts_mask.shape:
+                raise ValueError(
+                    f"cond_mask shape mismatch for sample {i}: "
+                    f"expected {irg_ts_mask.shape}, got {cond_mask.shape}"
+                )
+            cond_mask = (cond_mask > 0.5).astype(np.float32)
+            gt_mask = cond_mask.copy()
+            hist_mask = cond_mask.copy()
+        else:
+            gt_mask = self._make_gt_mask(irg_ts_mask)
+            hist_mask = irg_ts_mask.copy()
+            cond_mask = gt_mask.copy()
 
         out = {
             "seq_len": torch.tensor(L, dtype=torch.long),
@@ -138,6 +161,7 @@ class MultiModalImputationDataset(Dataset):
             "ts_tt": torch.from_numpy(ts_tt),               # (L,)
             "gt_mask": torch.from_numpy(gt_mask),           # (L, 30)
             "hist_mask": torch.from_numpy(hist_mask),       # (L, 30)
+            "cond_mask": torch.from_numpy(cond_mask),       # (L, 30), optional override
 
             "text_vec": torch.from_numpy(text_vec),         # (768,)
             "cxr_vec": torch.from_numpy(cxr_vec),           # (1024,)
@@ -165,7 +189,7 @@ def collate_mm(batch):
     B = len(batch)
     seq_len = torch.stack([b["seq_len"] for b in batch], dim=0)  # (B,)
     maxL = int(seq_len.max().item())
-    K = 30
+    K = int(batch[0]["irg_ts"].shape[1])
 
     def pad_2d(key, pad_value=0.0):
         out = torch.full((B, maxL, K), float(pad_value), dtype=torch.float32)
@@ -188,6 +212,7 @@ def collate_mm(batch):
         "irg_ts_mask": pad_2d("irg_ts_mask", 0.0),
         "gt_mask": pad_2d("gt_mask", 0.0),
         "hist_mask": pad_2d("hist_mask", 0.0),
+        "cond_mask": pad_2d("cond_mask", 0.0),
 
         "ts_tt": pad_1d("ts_tt", 0.0),
 
@@ -221,6 +246,20 @@ def load_samples_raw(path: str):
     if ext in [".pt", ".pth"]:
         obj = torch.load(path, map_location="cpu")
     elif ext in [".pkl", ".pickle"]:
+        # Compatibility shim: pickles created under newer numpy may reference
+        # numpy._core.* modules that are absent in older numpy versions.
+        if "numpy._core" not in sys.modules:
+            try:
+                np_core = importlib.import_module("numpy.core")
+                sys.modules.setdefault("numpy._core", np_core)
+            except Exception:
+                pass
+        if "numpy._core.multiarray" not in sys.modules:
+            try:
+                np_core_multiarray = importlib.import_module("numpy.core.multiarray")
+                sys.modules.setdefault("numpy._core.multiarray", np_core_multiarray)
+            except Exception:
+                pass
         with open(path, "rb") as f:
             obj = pickle.load(f)
     elif ext == ".npy":
